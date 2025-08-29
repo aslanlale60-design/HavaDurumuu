@@ -1,0 +1,759 @@
+// src/App.jsx
+import React, { useEffect, useMemo, useState } from "react";
+
+/**
+ * GS Süper Uygulama - Tek Dosya (MVP -> Full-feature mock)
+ *
+ * İçindekiler (13+ fikirin tamamı):
+ * - Canlı maç & istatistik (mock + kolay API bağlama noktası)
+ * - Skor tahmin yarışması & leaderboard
+ * - Fantasy GS (kadrolar, puan simülasyonu)
+ * - Mini menajer modu (basit sezon)
+ * - Taraftar profili & rozet sistemi
+ * - Topluluk sohbet (local mock, replaceable with Firebase/Supabase)
+ * - Lokasyon bazlı buluşma noktaları (liste + ekleme)
+ * - Transfer bülteni & amatör branşlar
+ * - AI maç özeti (buton -> mock, backend için TODO)
+ * - Meme/Sticker üretici (basit görsel overlay)
+ * - Marşlar / playlist deep-links
+ * - Ürün fiyat takibi (mock list + indirim gösterimi)
+ * - Bilet/kombine yönlendirme ve bağış formu
+ *
+ * TODO: Gerçek proje için;
+ * - Live match & stats: API-Football, SportdataAPI vb.
+ * - Realtime chat: Firebase / Supabase / Pusher
+ * - Bildirimler: Firebase Cloud Messaging
+ * - AI özet: OpenAI (text) veya özel model + video processing
+ * - Ürün takibi: resmi store API veya web-scraper (backend)
+ *
+ * Not: Bu dosya tek parça ve localStorage kullanır, sunucu gerektirmez.
+ */
+
+/* ---------------------------
+   Basit "stil" (inline) - Replit'te çalışır
+   --------------------------- */
+const styles = {
+  app: {
+    fontFamily: "Inter, Roboto, system-ui, -apple-system, 'Segoe UI', sans-serif",
+    background: "#f3f4f6",
+    minHeight: "100vh",
+    color: "#0f172a",
+  },
+  header: {
+    background: "linear-gradient(90deg,#b91c1c,#f59e0b)",
+    color: "white",
+    padding: "14px 18px",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    position: "sticky",
+    top: 0,
+    zIndex: 40,
+  },
+  container: {
+    maxWidth: 1100,
+    margin: "18px auto",
+    padding: "0 16px",
+  },
+  card: {
+    background: "white",
+    borderRadius: 14,
+    padding: 14,
+    boxShadow: "0 6px 18px rgba(15,23,42,0.06)",
+  },
+  grid2: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 },
+  btn: {
+    padding: "8px 12px",
+    borderRadius: 12,
+    border: "none",
+    cursor: "pointer",
+  },
+  input: {
+    padding: "8px 10px",
+    borderRadius: 10,
+    border: "1px solid #e5e7eb",
+    width: "100%",
+  },
+  small: { fontSize: 13, color: "#475569" },
+};
+
+/* ---------------------------
+   Mock başlangıç verileri
+   --------------------------- */
+const MOCK_MATCH = {
+  id: "m1",
+  home: "Galatasaray",
+  away: "Rakip SK",
+  minute: 34,
+  scoreHome: 1,
+  scoreAway: 0,
+  lineups: {
+    home: ["Muslera", "Sacha", "Nelsson", "Abdülkerim", "Kaan", "Torreira", "Kerem", "Mertens", "Barış", "Zaha", "Icardi"],
+    away: ["GK", "RB", "CB", "CB", "LB", "DM", "CM", "CM", "RW", "LW", "ST"],
+  },
+  stats: {
+    possessionHome: 62,
+    shotsHome: 9,
+    shotsOnTargetHome: 4,
+    xGHome: 1.2,
+    possessionAway: 38,
+    shotsAway: 3,
+    shotsOnTargetAway: 1,
+    xGAway: 0.5,
+  },
+};
+
+const MOCK_TRANSFERS = [
+  { id: 1, title: "Genç kanat oyuncusu için görüşmeler başladı.", source: "Yerel Basın", date: "2025-08-28" },
+  { id: 2, title: "Orta saha için kiralama planı gündemde.", source: "Avrupa Medyası", date: "2025-08-27" },
+];
+
+const MOCK_AMATEUR = [
+  { id: 1, branch: "Basketbol", title: "GS Basketbol deplasmanda kazandı: 84-78", date: "2025-08-25" },
+  { id: 2, branch: "Voleybol", title: "Voleybol 3-1 galibiyet", date: "2025-08-24" },
+];
+
+const MOCK_PRODUCTS = [
+  { id: 1, name: "2025 İç Saha Forma", price: 2499, prev: 2799, link: "https://store.gs/mock/1" },
+  { id: 2, name: "Atkı Klasik", price: 349, prev: 349, link: "https://store.gs/mock/2" },
+  { id: 3, name: "Şapka Retro", price: 599, prev: 699, link: "https://store.gs/mock/3" },
+];
+
+const BADGE_LEVELS = [
+  { key: "rookie", name: "Aslan Adayı" },
+  { key: "pro", name: "Aslan" },
+  { key: "legend", name: "Efsane" },
+];
+
+/* ---------------------------
+   Lokal Storage hook
+   --------------------------- */
+function useLocalStorage(key, defaultValue) {
+  const [state, setState] = useState(() => {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : defaultValue;
+    } catch {
+      return defaultValue;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(key, JSON.stringify(state));
+    } catch {}
+  }, [key, state]);
+  return [state, setState];
+}
+
+/* ---------------------------
+   App component
+   --------------------------- */
+export default function App() {
+  const [active, setActive] = useLocalStorage("gs_tab", "home");
+  const [profile, setProfile] = useLocalStorage("gs_profile", { name: "Eray", badge: "pro", points: 120 });
+  const [match, setMatch] = useLocalStorage("gs_match", MOCK_MATCH);
+  const [chat, setChat] = useLocalStorage("gs_chat", [
+    { user: "Ali", text: "Hadi Aslanlar!", ts: "20:15" },
+    { user: "Ayşe", text: "Mauro gol atacak 🔥", ts: "20:16" },
+  ]);
+  const [meetups, setMeetups] = useLocalStorage("gs_meetups", [
+    { id: 1, city: "İstanbul", place: "Aslan Pub – Mecidiyeköy", count: 34, time: "Bu akşam 20:00" },
+    { id: 2, city: "Ankara", place: "Ulus Meydan GS Corner", count: 18, time: "Bu akşam 20:00" },
+  ]);
+  const [predictions, setPredictions] = useLocalStorage("gs_predictions", []); // {user,home,away,pts}
+  const [fantasyTeams, setFantasyTeams] = useLocalStorage("gs_fantasy", {}); // user -> array
+  const [manager, setManager] = useLocalStorage("gs_manager", { week: 1, morale: 50, budget: 10 });
+  const [products, setProducts] = useLocalStorage("gs_products", MOCK_PRODUCTS);
+  const [transfers, setTransfers] = useLocalStorage("gs_transfers", MOCK_TRANSFERS);
+  const [amateur, setAmateur] = useLocalStorage("gs_amateur", MOCK_AMATEUR);
+  const [aiSummary, setAiSummary] = useState("");
+  const [notify, setNotify] = useLocalStorage("gs_notify", { goals: true, lineup: true, transfer: true });
+
+  /* Mock canlı dakika ilerleme (yerel kullanım için). Gerçek hayatta bu veriyi API'den alın. */
+  useEffect(() => {
+    const t = setInterval(() => {
+      setMatch((m) => {
+        if (!m) return m;
+        const nextMin = Math.min(90, (m.minute || 0) + 1);
+        return { ...m, minute: nextMin };
+      });
+    }, 7000);
+    return () => clearInterval(t);
+  }, []);
+
+  /* Liderboard hesaplama (basit) */
+  const leaderboard = useMemo(() => {
+    const map = {};
+    predictions.forEach((p) => {
+      map[p.user] = (map[p.user] || 0) + (p.pts || 0);
+    });
+    const arr = Object.keys(map).map((u) => ({ user: u, pts: map[u] }));
+    arr.sort((a, b) => b.pts - a.pts);
+    return arr;
+  }, [predictions]);
+
+  return (
+    <div style={styles.app}>
+      <header style={styles.header}>
+        <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+          <div style={{ width: 42, height: 42, borderRadius: 10, background: "white", display: "flex", alignItems: "center", justifyContent: "center", color: "#b91c1c", fontWeight: 800 }}>
+            GS
+          </div>
+          <div>
+            <div style={{ fontSize: 18, fontWeight: 800 }}>GS Süper Uygulama</div>
+            <div style={{ fontSize: 12 }}>Taraftar için her şey — MVP & genişlemeye açık</div>
+          </div>
+        </div>
+
+        <nav style={{ display: "flex", gap: 10, alignItems: "center" }}>
+          <NavButton label="Canlı" active={active === "live"} onClick={() => setActive("live")} />
+          <NavButton label="Oyunlar" active={active === "game"} onClick={() => setActive("game")} />
+          <NavButton label="Topluluk" active={active === "community"} onClick={() => setActive("community")} />
+          <NavButton label="Haberler" active={active === "media"} onClick={() => setActive("media")} />
+          <NavButton label="Eğlence" active={active === "fun"} onClick={() => setActive("fun")} />
+          <NavButton label="Ekonomi" active={active === "economy"} onClick={() => setActive("economy")} />
+          <div style={{ width: 1, height: 28, background: "rgba(255,255,255,0.12)", margin: "0 6px" }} />
+          <div style={{ textAlign: "right" }}>
+            <div style={{ fontSize: 13, fontWeight: 700 }}>{profile.name}</div>
+            <div style={{ fontSize: 12 }}>{BADGE_LEVELS.find((b) => b.key === profile.badge)?.name}</div>
+          </div>
+        </nav>
+      </header>
+
+      <main style={styles.container}>
+        {active === "live" && (
+          <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 14 }}>
+            <div>
+              <div style={{ ...styles.card, marginBottom: 14 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <div>
+                    <div style={{ fontSize: 18, fontWeight: 800 }}>{match.home} vs {match.away}</div>
+                    <div style={styles.small}>Dakika: {match.minute} • Skor: <b>{match.scoreHome} - {match.scoreAway}</b></div>
+                  </div>
+                  <div style={{ textAlign: "right" }}>
+                    <div style={{ fontSize: 12, color: "#475569" }}>Tahmini kazanma olasılığı:</div>
+                    <div style={{ fontWeight: 800, fontSize: 18 }}>{calcWinChance(match)}%</div>
+                  </div>
+                </div>
+
+                <hr style={{ margin: "12px 0", border: "none", borderTop: "1px solid #eef2f7" }} />
+
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                  <div style={{ display: "grid", gap: 6 }}>
+                    <div style={styles.small}>Topa sahip olma: <b>{match.stats.possessionHome}%</b></div>
+                    <div style={styles.small}>Şutlar: {match.stats.shotsHome} ({match.stats.shotsOnTargetHome} IS)</div>
+                    <div style={styles.small}>xG: {match.stats.xGHome}</div>
+                  </div>
+                  <div style={{ display: "grid", gap: 6 }}>
+                    <div style={styles.small}>Rakip topa sahip olma: <b>{match.stats.possessionAway}%</b></div>
+                    <div style={styles.small}>Rakip şutlar: {match.stats.shotsAway} ({match.stats.shotsOnTargetAway} IS)</div>
+                    <div style={styles.small}>xG Rakip: {match.stats.xGAway}</div>
+                  </div>
+                </div>
+              </div>
+
+              {/* İlk 11 & Tahmin */}
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
+                <div style={styles.card}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <div style={{ fontWeight: 800 }}>İlk 11 - {match.home}</div>
+                    <div style={styles.small}>Dakika {match.minute}</div>
+                  </div>
+                  <ul style={{ marginTop: 10 }}>
+                    {match.lineups.home.map((p) => <li key={p} style={{ margin: "6px 0" }}>{p}</li>)}
+                  </ul>
+                </div>
+
+                <div style={styles.card}>
+                  <div style={{ fontWeight: 800 }}>Skor Tahmin Yarışması</div>
+                  <PredictionBox
+                    currentUser={profile.name}
+                    actual={{ home: match.scoreHome, away: match.scoreAway }}
+                    onSubmit={(home, away, pts) => {
+                      setPredictions((arr) => [...arr, { user: profile.name, home, away, pts }]);
+                      // ödül puanı profile ekle
+                      setProfile((p) => ({ ...p, points: (p.points || 0) + (pts || 1) }));
+                    }}
+                    leaderboard={leaderboard}
+                  />
+                </div>
+              </div>
+
+              {/* AI Özet */}
+              <div style={{ marginTop: 14, ...styles.card }}>
+                <div style={{ display: "flex", justifyContent: "space-between" }}>
+                  <div style={{ fontWeight: 800 }}>AI Maç Özeti</div>
+                  <div style={styles.small}>2dk'lik özet (mock)</div>
+                </div>
+                <div style={{ marginTop: 8 }}>
+                  <button
+                    style={{ ...styles.btn, background: "#f59e0b", color: "white", marginRight: 10 }}
+                    onClick={() => {
+                      // TODO: Replace with backend AI call. POST match events -> get summary.
+                      setAiSummary("Galatasaray, yüksek pres ve etkili bek oyuncularıyla maçı domine etti. Torreira orta sahayı kontrol etti, Icardi kritik golü attı. Defans güven verdi.");
+                    }}
+                  >
+                    AI Özet Oluştur
+                  </button>
+                  <button
+                    style={{ ...styles.btn, background: "#ef4444", color: "white" }}
+                    onClick={() => {
+                      // Mock: maçta gol olursa bildirim tetikle (gerçekte FCM)
+                      alert("Mock bildirim: GOL! Galatasaray skoru artırdı.");
+                    }}
+                  >
+                    Gol Bildirimi Testi
+                  </button>
+
+                  <div style={{ marginTop: 8, color: "#475569" }}>{aiSummary || "AI özet için butona bas."}</div>
+                </div>
+              </div>
+            </div>
+
+            {/* Sağ sütun - leaderboard, fantasy kısa, haber */}
+            <aside>
+              <div style={{ ...styles.card, marginBottom: 14 }}>
+                <div style={{ fontWeight: 800 }}>Leaderboard - Tahminler</div>
+                <ol style={{ marginTop: 8 }}>
+                  {leaderboard.length ? leaderboard.map((l) => (
+                    <li key={l.user} style={{ margin: "6px 0" }}><b>{l.user}</b> — {l.pts}p</li>
+                  )) : <li style={{ color: "#64748b" }}>Henüz tahmin çok az.</li>}
+                </ol>
+              </div>
+
+              <div style={{ ...styles.card, marginBottom: 14 }}>
+                <div style={{ fontWeight: 800 }}>Fantasy (Hızlı Bakış)</div>
+                <div style={{ fontSize: 13, color: "#475569", marginTop: 8 }}>
+                  Kendi kadronu kurup haftalık puan al. Aşağıdan giriş yapıp kadro oluştur (detaylı sayfa 'Oyunlar'da).
+                </div>
+                <div style={{ marginTop: 10 }}>
+                  <button style={{ ...styles.btn, background: "#ef4444", color: "white" }} onClick={() => setActive("game")}>Fantasy'ye Git</button>
+                </div>
+              </div>
+
+              <div style={{ ...styles.card }}>
+                <div style={{ fontWeight: 800 }}>Hızlı Transfer Bülteni</div>
+                <ul style={{ marginTop: 8 }}>
+                  {transfers.map((t) => <li key={t.id} style={{ margin: "6px 0" }}><b>{t.source}:</b> {t.title} <div style={{ fontSize: 12, color: "#94a3b8" }}>{t.date}</div></li>)}
+                </ul>
+              </div>
+            </aside>
+          </div>
+        )}
+
+        {active === "game" && (
+          <div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
+              <div style={styles.card}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <div style={{ fontWeight: 800, fontSize: 18 }}>Mini Menajer</div>
+                  <div style={styles.small}>Sezon simülasyonu (basit)</div>
+                </div>
+                <div style={{ marginTop: 10 }}>
+                  <div style={styles.small}>Hafta: {manager.week}</div>
+                  <div style={styles.small}>Moral: {manager.morale}</div>
+                  <div style={styles.small}>Bütçe: {manager.budget}M€</div>
+                  <div style={{ marginTop: 10 }}>
+                    <button
+                      style={{ ...styles.btn, background: "#b91c1c", color: "white" }}
+                      onClick={() => {
+                        setManager((m) => {
+                          const morale = Math.max(0, Math.min(100, m.morale + (Math.random() > 0.5 ? 6 : -4)));
+                          const budget = m.budget + (Math.random() > 0.5 ? 2 : -1);
+                          const week = m.week + 1;
+                          return { week, morale, budget };
+                        });
+                      }}
+                    >
+                      Maça Çık
+                    </button>
+                    <div style={{ marginTop: 8, fontSize: 13, color: "#475569" }}>Maç sonuçları moral ve bütçeyi etkiler (mock).</div>
+                  </div>
+                </div>
+              </div>
+
+              <div style={styles.card}>
+                <div style={{ fontWeight: 800 }}>GS Trivia & Quiz</div>
+                <Quiz />
+              </div>
+            </div>
+
+            <div style={{ marginTop: 14, ...styles.card }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <div style={{ fontWeight: 800 }}>Fantasy GS - Kadro Kur</div>
+                <div style={{ fontSize: 13, color: "#475569" }}>11 kişilik kadro seç (mock)</div>
+              </div>
+              <FantasyManager fantasyTeams={fantasyTeams} setFantasyTeams={setFantasyTeams} currentUser={profile.name} />
+            </div>
+          </div>
+        )}
+
+        {active === "community" && (
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
+            <div style={styles.card}>
+              <div style={{ fontWeight: 800 }}>Taraftar Profili</div>
+              <div style={{ marginTop: 8 }}>
+                <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+                  <div style={{ width: 56, height: 56, borderRadius: 12, background: "#fef3c7", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 800 }}>{profile.name[0]}</div>
+                  <div>
+                    <div style={{ fontWeight: 800 }}>{profile.name}</div>
+                    <div style={{ fontSize: 13 }}>{BADGE_LEVELS.find((b) => b.key === profile.badge)?.name}</div>
+                    <div style={{ marginTop: 6, fontSize: 13, color: "#475569" }}>Puan: {profile.points}</div>
+                  </div>
+                </div>
+
+                <div style={{ marginTop: 10 }}>
+                  <input style={styles.input} value={profile.name} onChange={(e) => setProfile((p) => ({ ...p, name: e.target.value }))} />
+                  <div style={{ marginTop: 8 }}>
+                    <select style={{ ...styles.input }} value={profile.badge} onChange={(e) => setProfile((p) => ({ ...p, badge: e.target.value }))}>
+                      {BADGE_LEVELS.map((b) => <option key={b.key} value={b.key}>{b.name}</option>)}
+                    </select>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div style={styles.card}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <div style={{ fontWeight: 800 }}>Canlı Sohbet (Mock)</div>
+                <div style={{ fontSize: 12, color: "#64748b" }}>Yerel, gerçek zaman için backend ekle</div>
+              </div>
+              <ChatBox chat={chat} onSend={(text) => {
+                setChat((c) => [...c, { user: profile.name, text, ts: new Date().toLocaleTimeString() }]);
+              }} />
+            </div>
+
+            <div style={{ ...styles.card, gridColumn: "1 / -1" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <div style={{ fontWeight: 800 }}>Buluşma Noktaları</div>
+                <div style={{ fontSize: 12, color: "#64748b" }}>Lokasyon bazlı buluşma ekle</div>
+              </div>
+              <Meetups meetups={meetups} onAdd={(m) => setMeetups((arr) => [...arr, m])} onJoin={(id) => {
+                setMeetups((arr) => arr.map((mm) => mm.id === id ? { ...mm, count: mm.count + 1 } : mm));
+              }} />
+            </div>
+          </div>
+        )}
+
+        {active === "media" && (
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
+            <div style={styles.card}>
+              <div style={{ fontWeight: 800 }}>Transfer Bülteni (Süzülmüş)</div>
+              <div style={{ marginTop: 10 }}>
+                <ul>
+                  {transfers.map((t) => <li key={t.id} style={{ margin: "8px 0" }}><b>{t.source}:</b> {t.title} <div style={{ fontSize: 12, color: "#94a3b8" }}>{t.date}</div></li>)}
+                </ul>
+                <div style={{ marginTop: 10 }}>
+                  <button style={{ ...styles.btn, background: "#f59e0b", color: "white" }} onClick={() => {
+                    // TODO: integrate news API and filter only GS relevant
+                    alert("Transfer kaynaklarını API ile bağla. (TODO)");
+                  }}>Haber Kaynağını Bağla</button>
+                </div>
+              </div>
+            </div>
+
+            <div style={styles.card}>
+              <div style={{ fontWeight: 800 }}>Amatör Branşlar</div>
+              <div style={{ marginTop: 8 }}>
+                <ul>
+                  {amateur.map((a) => <li key={a.id} style={{ margin: "8px 0" }}><b>{a.branch}:</b> {a.title} <div style={{ fontSize: 12, color: "#94a3b8" }}>{a.date}</div></li>)}
+                </ul>
+              </div>
+            </div>
+
+            <div style={{ ...styles.card, gridColumn: "1 / -1" }}>
+              <div style={{ display: "flex", justifyContent: "space-between" }}>
+                <div style={{ fontWeight: 800 }}>Maç Özeti (AI)</div>
+                <div style={{ fontSize: 12, color: "#64748b" }}>Gerçek özet için backend / OpenAI bağla</div>
+              </div>
+              <div style={{ marginTop: 8 }}>
+                <div style={{ color: "#475569" }}>{aiSummary || "AI özet yok. 'Canlı' sekmesinden oluştur."}</div>
+                <div style={{ marginTop: 8 }}>
+                  <button style={{ ...styles.btn, background: "#ef4444", color: "white" }} onClick={() => {
+                    alert("AI servis entegrasyonu gerektirir. Backend endpoint'e POST atılacak (TODO).");
+                  }}>Sunucuya Gönder (TODO)</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {active === "fun" && (
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
+            <div style={styles.card}>
+              <div style={{ fontWeight: 800 }}>Meme / Sticker Üretici</div>
+              <MemeMaker />
+            </div>
+
+            <div style={styles.card}>
+              <div style={{ fontWeight: 800 }}>Marşlar & Playlist</div>
+              <div style={{ marginTop: 8, color: "#475569" }}>
+                <div><a href="https://open.spotify.com" target="_blank" rel="noreferrer">Spotify: GS Marşları (örnek)</a></div>
+                <div style={{ marginTop: 6 }}><a href="https://youtube.com" target="_blank" rel="noreferrer">YouTube: Tribün Besteleri</a></div>
+                <div style={{ marginTop: 8, fontSize: 13, color: "#64748b" }}>Deep-link ekleyerek uygulama içi oynatma yapılabilir.</div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {active === "economy" && (
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
+            <div style={styles.card}>
+              <div style={{ fontWeight: 800 }}>Ürün Fiyat Takipçisi</div>
+              <div style={{ marginTop: 8 }}>
+                <ul>
+                  {products.map((p) => (
+                    <li key={p.id} style={{ margin: "10px 0", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <div>
+                        <div style={{ fontWeight: 800 }}>{p.name}</div>
+                        <div style={{ fontSize: 12, color: "#94a3b8" }}>{p.prev !== p.price ? `Önceden ${p.prev}₺` : ""}</div>
+                      </div>
+                      <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                        <div style={{ fontWeight: 800 }}>{p.price}₺</div>
+                        <a href={p.link} target="_blank" rel="noreferrer"><button style={{ ...styles.btn, background: "#f59e0b" }}>Mağaza</button></a>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+                <div style={{ marginTop: 10 }}>
+                  <button style={{ ...styles.btn, background: "#ef4444", color: "white" }} onClick={() => {
+                    alert("Gerçek fiyat takibi: backend scraper veya mağaza API'si gerektirir (TODO).");
+                  }}>Fiyat Botunu Etkinleştir (TODO)</button>
+                </div>
+              </div>
+            </div>
+
+            <div style={styles.card}>
+              <div style={{ fontWeight: 800 }}>Bilet / Bağış</div>
+              <div style={{ marginTop: 8 }}>
+                <div style={{ marginBottom: 10 }}>
+                  <a href="https://www.passo.com.tr" target="_blank" rel="noreferrer">Passo - Maç bileti al</a>
+                </div>
+                <div style={{ fontWeight: 700 }}>Bağış</div>
+                <form onSubmit={(e) => { e.preventDefault(); alert("Teşekkürler! (mock bağış)"); }}>
+                  <input style={{ ...styles.input, marginTop: 8 }} placeholder="İsim" />
+                  <input style={{ ...styles.input, marginTop: 8 }} type="number" placeholder="Tutar (₺)" />
+                  <button style={{ ...styles.btn, background: "#b91c1c", color: "white", marginTop: 8 }}>Destek Ol</button>
+                </form>
+              </div>
+            </div>
+          </div>
+        )}
+      </main>
+
+      <footer style={{ background: "#fff", padding: 16, textAlign: "center", marginTop: 28 }}>
+        © {new Date().getFullYear()} GS Süper Uygulama — Mock MVP • Veriler temsili. Gerçek entegrasyon için TODO notlarını takip et.
+      </footer>
+    </div>
+  );
+}
+
+/* ---------------------------
+   Helper & Small Components
+   --------------------------- */
+
+function NavButton({ label, active, onClick }) {
+  return (
+    <button
+      onClick={onClick}
+      style={{
+        background: active ? "rgba(255,255,255,0.15)" : "transparent",
+        color: "white",
+        padding: "8px 12px",
+        borderRadius: 10,
+        border: "none",
+        cursor: "pointer",
+        fontWeight: 700,
+      }}
+    >
+      {label}
+    </button>
+  );
+}
+
+function calcWinChance(match) {
+  if (!match) return 50;
+  // Basit formül: xG farkı + topa sahip olma etkisi
+  const base = (match.stats.xGHome - (match.stats.xGAway || 0)) * 30 + (match.stats.possessionHome - 50) * 0.6;
+  const percent = Math.max(5, Math.min(95, Math.round(50 + base)));
+  return percent;
+}
+
+/* Prediction Box */
+function PredictionBox({ currentUser, actual, onSubmit, leaderboard }) {
+  const [home, setHome] = useState(1);
+  const [away, setAway] = useState(0);
+  const [locked, setLocked] = useState(false);
+
+  const submit = () => {
+    if (locked) return;
+    // Basit puanlama: tam doğruysa 5, yakınsa 2, katılım 1
+    let pts = 1;
+    if (home === actual.home && away === actual.away) pts = 5;
+    else if (Math.abs(home - actual.home) <= 1 && Math.abs(away - actual.away) <= 1) pts = 2;
+    setLocked(true);
+    onSubmit(home, away, pts);
+    setTimeout(() => setLocked(false), 1500); // tekrar katılmayı açma (sadece mock)
+  };
+
+  return (
+    <div>
+      <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+        <input style={{ width: 70, ...styles.input }} type="number" min={0} value={home} onChange={(e) => setHome(Number(e.target.value))} />
+        <div style={{ fontWeight: 800 }}>-</div>
+        <input style={{ width: 70, ...styles.input }} type="number" min={0} value={away} onChange={(e) => setAway(Number(e.target.value))} />
+        <button style={{ ...styles.btn, background: "#10b981", color: "white" }} onClick={submit} disabled={locked}>{locked ? "Kilitlendi" : "Tahmin Gönder"}</button>
+      </div>
+
+      <div style={{ marginTop: 8, fontSize: 13 }}>
+        İlk 3 lider: {leaderboard.slice(0, 3).map((l) => `${l.user}(${l.pts})`).join(" • ") || "Henüz yok"}
+      </div>
+    </div>
+  );
+}
+
+/* ChatBox component */
+function ChatBox({ chat, onSend }) {
+  const [text, setText] = useState("");
+  return (
+    <div>
+      <div style={{ height: 200, overflow: "auto", background: "#f8fafc", padding: 8, borderRadius: 8 }}>
+        {chat.map((c, i) => (
+          <div key={i} style={{ padding: 6, borderBottom: "1px solid #eef2f7" }}>
+            <b>{c.user}</b>: <span style={{ color: "#0f172a" }}>{c.text}</span> <span style={{ fontSize: 12, color: "#94a3b8" }}>• {c.ts}</span>
+          </div>
+        ))}
+      </div>
+      <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+        <input style={styles.input} value={text} onChange={(e) => setText(e.target.value)} placeholder="Mesaj yaz..." />
+        <button style={{ ...styles.btn, background: "#b91c1c", color: "white" }} onClick={() => { if (!text.trim()) return; onSend(text); setText(""); }}>Gönder</button>
+      </div>
+      <div style={{ marginTop: 8, fontSize: 12, color: "#64748b" }}>Not: Gerçek zamanlı chat için Firebase / Supabase önerilir.</div>
+    </div>
+  );
+}
+
+/* Meetups component */
+function Meetups({ meetups, onAdd, onJoin }) {
+  const [city, setCity] = useState("");
+  const [place, setPlace] = useState("");
+
+  return (
+    <div>
+      <div style={{ marginBottom: 8 }}>
+        <input style={{ ...styles.input, marginBottom: 8 }} placeholder="Şehir" value={city} onChange={(e) => setCity(e.target.value)} />
+        <input style={styles.input} placeholder="Mekan adı" value={place} onChange={(e) => setPlace(e.target.value)} />
+        <div style={{ marginTop: 8 }}>
+          <button style={{ ...styles.btn, background: "#f59e0b" }} onClick={() => {
+            if (!city || !place) return alert("Şehir ve mekan girin.");
+            onAdd({ id: Date.now(), city, place, count: 1, time: "Yakında" });
+            setCity(""); setPlace("");
+          }}>Buluşma Ekle</button>
+        </div>
+      </div>
+
+      <div>
+        {meetups.map((m) => (
+          <div key={m.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: 8, borderBottom: "1px solid #eef2f7" }}>
+            <div>
+              <div style={{ fontWeight: 800 }}>{m.place}</div>
+              <div style={{ fontSize: 13, color: "#64748b" }}>{m.city} • {m.time}</div>
+            </div>
+            <div>
+              <div style={{ marginBottom: 6 }}>{m.count} kişi</div>
+              <button style={{ ...styles.btn, background: "#10b981", color: "white" }} onClick={() => onJoin(m.id)}>Katıl</button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* Quiz component */
+function Quiz() {
+  const qs = [
+    { q: "Galatasaray UEFA Kupası hangi yıl kazandı?", a: ["1998", "2000", "2002"], correct: 1 },
+    { q: "Ali Sami Yen hangi semttedir?", a: ["Şişli", "Sarıyer", "Kadıköy"], correct: 0 },
+  ];
+  const [i, setI] = useState(0);
+  const [score, setScore] = useState(0);
+
+  const answer = (idx) => {
+    if (idx === qs[i].correct) setScore((s) => s + 1);
+    setI((x) => (x + 1) % qs.length);
+  };
+
+  return (
+    <div>
+      <div style={{ fontWeight: 800 }}>{qs[i].q}</div>
+      <div style={{ marginTop: 8, display: "grid", gap: 8 }}>
+        {qs[i].a.map((opt, idx) => <button key={idx} style={{ ...styles.btn, background: "#e6e9ef" }} onClick={() => answer(idx)}>{opt}</button>)}
+      </div>
+      <div style={{ marginTop: 8, color: "#475569" }}>Skor: {score}</div>
+    </div>
+  );
+}
+
+/* Fantasy Manager component */
+function FantasyManager({ fantasyTeams, setFantasyTeams, currentUser }) {
+  const pool = ["Muslera","Sacha","Nelsson","Abdülkerim","Kaan","Torreira","Kerem","Mertens","Barış","Zaha","Icardi","Tete","Ziyech","Günay"];
+  const userTeam = fantasyTeams[currentUser] || [];
+  const toggle = (name) => {
+    setFantasyTeams((obj) => {
+      const prev = obj[currentUser] || [];
+      const has = prev.includes(name);
+      if (has) return { ...obj, [currentUser]: prev.filter((p) => p !== name) };
+      if (prev.length >= 11) return obj;
+      return { ...obj, [currentUser]: [...prev, name] };
+    });
+  };
+
+  return (
+    <div>
+      <div style={{ fontSize: 13, color: "#475569" }}>Kadron: {userTeam.length} / 11</div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 8, marginTop: 8 }}>
+        {pool.map((p) => (
+          <button key={p} onClick={() => toggle(p)} style={{ padding: 8, borderRadius: 10, border: userTeam.includes(p) ? "2px solid #f59e0b" : "1px solid #e6e9ef", background: "white" }}>
+            {p}
+          </button>
+        ))}
+      </div>
+      <div style={{ marginTop: 10 }}>
+        <button style={{ ...styles.btn, background: "#b91c1c", color: "white" }} onClick={() => {
+          // Haftalık puan simülasyonu
+          const pts = (fantasyTeams[currentUser] || []).reduce((s) => s + Math.floor(Math.random() * 3), 0);
+          alert(`Bu haftaki puanın (mock): ${pts}`);
+        }}>Haftayı Simüle Et</button>
+      </div>
+    </div>
+  );
+}
+
+/* MemeMaker component */
+function MemeMaker() {
+  const [top, setTop] = useState("ASLAN GİBİ OYNA!");
+  const [bottom, setBottom] = useState("BUGÜN KAZANACAĞIZ");
+  const [bg, setBg] = useState("https://images.unsplash.com/photo-1517927033932-b3d18e61fb3a?q=80&w=1400&auto=format&fit=crop");
+
+  return (
+    <div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+        <input style={styles.input} value={top} onChange={(e) => setTop(e.target.value)} />
+        <input style={styles.input} value={bottom} onChange={(e) => setBottom(e.target.value)} />
+      </div>
+      <input style={{ ...styles.input, marginTop: 8 }} value={bg} onChange={(e) => setBg(e.target.value)} />
+      <div style={{ marginTop: 10, borderRadius: 12, overflow: "hidden", position: "relative", height: 220 }}>
+        <img src={bg} alt="bg" style={{ width: "100%", height: "100%", objectFit: "cover", filter: "brightness(0.6)" }} />
+        <div style={{ position: "absolute", inset: 12, display: "flex", flexDirection: "column", justifyContent: "space-between", color: "white", fontWeight: 900, textShadow: "0 2px 6px rgba(0,0,0,0.6)" }}>
+          <div style={{ fontSize: 22 }}>{top}</div>
+          <div style={{ fontSize: 22, alignSelf: "flex-end" }}>{bottom}</div>
+        </div>
+      </div>
+
+      <div style={{ marginTop: 8, fontSize: 13, color: "#475569" }}>
+        Not: Görsel kaydetme için canvas export veya backend gereklidir. Replit'te client-side canvas ile ekleyebilirim.
+      </div>
+    </div>
+  );
+}
